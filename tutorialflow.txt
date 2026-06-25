@@ -1,0 +1,267 @@
+你已經把核心骨架掌握了：**分層、DI、Repository、Service、Schema/Model 分離** 這些最重要的部分都到位了。接下來建議不要一次加太多，而是照「先讓專案更穩，再讓專案更像真實產品」的順序往下做。
+
+## 建議開發路線
+
+### 第一階段：把現有架構打磨乾淨（最優先）
+
+這一階段最值得做，因為會直接強化你已經理解的架構。
+
+#### 1. 全域 Domain Exception Handler
+你現在每個 route 都重複 `try/except`：
+
+```40:43:app/api/routes/items.py
+    try:
+        data = await service.get_item(item_id, q)
+    except (ItemNotFoundError, EmptyPatchError, InvalidPaginationError) as exc:
+        _handle_service_errors(exc)
+```
+
+下一步可以改成在 `main.py` 註冊：
+
+- `ItemNotFoundError` → 404
+- `EmptyPatchError` → 400
+- `InvalidPaginationError` → 400
+
+好處：
+- routes 會乾淨很多
+- 你會更理解「業務錯誤」和「HTTP 錯誤」怎麼分層
+- 這是業界很常見的 refinement
+
+#### 2. Transaction 管理
+現在 repository 每個方法都自己 `commit`：
+
+```39:41:app/repositories/item_repository.py
+        self._session.add(record)
+        await self._session.commit()
+        await self._session.refresh(record)
+```
+
+可以進一步學：
+
+- 一個 request 共用一個 transaction
+- 在 dependency 結尾統一 `commit / rollback`
+- 為之後「一個操作要改多張表」做準備
+
+這會讓你真正理解 `dependencies.py` 為什麼重要。
+
+#### 3. 清掉小瑕疵
+這些很適合當「細節練習」：
+
+- `repository.patch()` 寫了但 service 沒用到 → 統一 PATCH 策略
+- `patch_item` 裡的 `assert updated is not None` → 改成更明確的錯誤處理
+- `confirmed` 目前只是改回傳字串 → 要嘛做成真 workflow，要嘛先拿掉
+
+這一步能訓練你分辨：**demo 功能** 和 **真業務邏輯** 的差別。
+
+---
+
+### 第二階段：讓專案真的能部署（工程化）
+
+如果你想從「學得很懂」走到「像公司專案」，這階段很重要。
+
+#### 4. PostgreSQL 全面切換
+你前面已經問過這題，現在正是實作的時機：
+
+- `config.py` 改成 Postgres-only 或至少預設 Postgres
+- 移除 SQLite / `aiosqlite` 分支
+- 用 Docker Compose 起一個 Postgres
+- 確認多 worker 下資料一致
+
+你會學到：
+- 環境變數
+- DB 連線
+- 本機與部署環境差異
+
+#### 5. Alembic Migration
+把現在的：
+
+```21:22:app/main.py
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+```
+
+改成 migration 管理。
+
+好處：
+- schema 變更有版本紀錄
+- 不會每次啟動都靠 `create_all`
+- 更接近 production 做法
+
+#### 6. `pydantic-settings`
+把現在簡單的 `config.py`：
+
+```6:12:app/config.py
+class Settings:
+    database_url: str = os.getenv(
+        "DATABASE_URL",
+        "sqlite+aiosqlite:///./items.db",
+    )
+```
+
+升級成可讀 `.env`、可驗證型別的設定系統。
+
+之後加這些會更自然：
+- `APP_ENV`
+- `LOG_LEVEL`
+- `CORS_ORIGINS`
+
+#### 7. Seed 改成 idempotent
+現在 seed 是 `count > 0` 就跳過，多 instance 同時啟動可能 race condition。  
+可以改成：
+
+- 一次性 seed script
+- 或 `ON CONFLICT DO NOTHING`
+- 或只在 dev 環境 seed
+
+---
+
+### 第三階段：測試與可觀測性（讓你對自己的 code 有信心）
+
+#### 8. pytest
+建議至少補這三種：
+
+| 測試類型 | 測什麼 |
+|----------|--------|
+| Service unit test | `with_tax()`、404、分頁驗證 |
+| API integration test | `GET/POST/PATCH/DELETE` |
+| Repository test | 可選，用 test DB |
+
+你會發現分層的真正價值：**可以分層測，而不是只能手動打 API**。
+
+#### 9. Health Check
+加一個：
+
+- `GET /health`
+- 或 `GET /ready`
+
+檢查：
+- app 是否活著
+- DB 是否連得上
+
+這是部署、Docker、K8s 很基本的配套。
+
+#### 10. Logging
+至少記：
+
+- request method / path
+- item_id
+- DB error
+- 404 / 422 / 500
+
+不用一開始就上 Datadog，先把標準 logging 做好就很夠用。
+
+---
+
+### 第四階段：API 與產品細節（開始像真服務）
+
+#### 11. API Versioning
+例如：
+
+- `/v1/items`
+- `/v1/items/{item_id}`
+
+好處是之後改 response 格式，不會直接破壞舊 client。
+
+#### 12. Query 參數標準化
+你現在 `offset/limit` 已經不錯，可以再加：
+
+- `sort_by`
+- `order=asc|desc`
+- 統一 pagination response metadata
+
+這會讓 list API 更完整。
+
+#### 13. Response / Error 格式統一到底
+你已經有 `SuccessEnvelope` / `ErrorEnvelope`，可以進一步：
+
+- domain error 也走 envelope
+- error code 標準化，例如 `ITEM_NOT_FOUND`
+- 避免有些錯誤是字串、有些是結構化物件
+
+#### 14. OpenAPI 文件優化
+加：
+
+- 更完整的 endpoint 說明
+- example request/response
+- error response schema
+
+對作品集或團隊協作都很有幫助。
+
+---
+
+### 第五階段：進階能力（等你前面都穩了再做）
+
+#### 15. Auth / Authorization
+例如：
+
+- API Key
+- JWT
+- 哪些 endpoint 需要登入
+
+#### 16. Middleware
+例如：
+
+- request id
+- CORS
+- rate limit
+- request timing
+
+#### 17. Docker / CI
+- `docker-compose.yml`
+- `app + postgres`
+- GitHub Actions 跑 pytest
+
+#### 18. 更真實的業務流程
+例如把 `confirmed` 做成：
+
+- `pending → confirmed` 狀態機
+- 記錄 `updated_at`
+- 記錄 `confirmed_at`
+- 甚至 audit log
+
+這會逼你把 service / repository / schema 再往下拆一層。
+
+---
+
+## 我會建議你的實際順序
+
+如果是我帶你繼續做，我會這樣排：
+
+1. **全域 exception handler**（最快看到 code 變乾淨）
+2. **pytest**（立刻驗證你懂的分層）
+3. **PostgreSQL + Docker Compose**（補你前面問的 DB 實戰）
+4. **Alembic**（schema 管理）
+5. **transaction 管理**（repository 進階）
+6. **health check + logging**
+7. **auth / versioning**（視需求）
+
+---
+
+## 依你目前程度，最適合的「下一個練習題」
+
+我會推薦從這 3 個開始，剛好能串起你現在已懂的所有層：
+
+### 練習 A：把 routes 的 try/except 拿掉
+目標：理解 exception handler 在架構中的位置。
+
+### 練習 B：為 `ItemService` 寫 3 個 unit tests
+目標：理解 service 層為什麼最好測。
+
+### 練習 C：用 Docker 起 PostgreSQL，讓 app 真正連 Postgres
+目標：把 DB 從「概念」變成「你真的操作過」。
+
+---
+
+## 一句話建議
+
+你現在已經不是「學 FastAPI 語法」階段，而是進入 **「把一個小型 API 打磨成可部署服務」** 的階段。  
+最值得繼續做的不是再加更多 endpoint，而是把現有架構裡這些細節補齊：
+
+- 錯誤處理
+- 測試
+- Postgres
+- migration
+- transaction
+- health/logging
+
+如果你想，我下一則可以直接幫你列一份 **「下一週開發清單」**，每天做一個小主題，完全對應你現在這個 `app/` 專案。

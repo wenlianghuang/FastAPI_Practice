@@ -1,9 +1,6 @@
-from typing import Union
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from app.dependencies import get_item_service
-from app.exceptions import EmptyPatchError, InvalidPaginationError, ItemNotFoundError
 from app.schemas.item import Item, ItemPatch
 from app.schemas.response import (
     CreateItemResponse,
@@ -15,15 +12,6 @@ from app.services.item_service import ItemService
 
 router = APIRouter(prefix="/items", tags=["items"])
 
-
-def _handle_service_errors(exc: Exception) -> None:
-    if isinstance(exc, ItemNotFoundError):
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if isinstance(exc, EmptyPatchError):
-        raise HTTPException(status_code=400, detail=exc.message) from exc
-    if isinstance(exc, InvalidPaginationError):
-        raise HTTPException(status_code=400, detail=exc.message) from exc
-    raise exc
 
 
 @router.get("/{item_id}", response_model=GetItemResponse)
@@ -80,7 +68,7 @@ async def update_item_patch(
     confirmed: bool = False,
     service: ItemService = Depends(get_item_service),
 ):
-    data = await service.update_item_patch(item_id, item, confirmed)
+    data = await service.patch_item(item_id, item, confirmed)
     return {"status": "success", "data": data}
 
 
