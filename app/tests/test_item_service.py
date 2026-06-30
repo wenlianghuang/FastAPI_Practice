@@ -59,4 +59,5 @@ async def test_patch_item_empty_patch():
     repo = AsyncMock()
     service = ItemService(repo)
     with pytest.raises(EmptyPatchError):
-        await service.patch_item(1, ItemPatch(name="Apple"), False)
+        #await service.patch_item(1, ItemPatch(name="Apple"), False)
+        await service.patch_item(1,ItemPatch(), False)
