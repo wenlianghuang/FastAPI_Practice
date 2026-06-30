@@ -8,7 +8,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health", status_code=status.HTTP_200_OK)
 async def health():
-    return Response(status_code=status.HTTP_200_OK)
+    return {"status": "ok"}
 
 @router.get('/ready', status_code=status.HTTP_200_OK)
 async def ready(response: Response):
