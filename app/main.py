@@ -5,12 +5,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.routes.items import router as items_router
-from app.database import Base, async_session_factory, engine
+from app.database import async_session_factory, engine
 from app.repositories.item_repository import ItemRepository
 from app.schemas.item import Item
 from app.schemas.response import ErrorDetail, ErrorEnvelope
 from app.exceptions import ItemNotFoundError, EmptyPatchError, InvalidPaginationError
-
+from app.api.routes.health import router as health_router
+import logging
+from app.config import settings
+logger = logging.getLogger(__name__)
 SEED_ITEMS = [
     Item(name="Apple", description="Fresh apple", price=10.0, tax=1.0),
     Item(name="Banana", description="Sweet banana", price=8.0, tax=0.5),
@@ -19,12 +22,9 @@ SEED_ITEMS = [
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    async with async_session_factory() as session:
-        repository = ItemRepository(session)
-        await repository.seed(SEED_ITEMS)
+    #async with async_session_factory() as session:
+    #    repository = ItemRepository(session)
+    #    await repository.seed(SEED_ITEMS)
 
     yield
 
@@ -87,12 +87,25 @@ def create_app() -> FastAPI:
         )
     @app.exception_handler(Exception)
     async def unexpected_error_handler(request: Request, exc: Exception):
+        logger.exception(
+            "Unexpected error occurred",
+            request.method,
+            request.url.path,
+            exc_info=True,
+        )
+        message = "Internal server error"
+        if settings.app_env == "dev":
+            message = str(exc)
         return JSONResponse(
             status_code=500,
             content=ErrorEnvelope(
-                error=ErrorDetail(code="unexpected_error", message=str(exc)),
+                error=ErrorDetail(
+                    code="internal_server_error",
+                    message=message,
+                ),
             ).model_dump(),
         )
+    app.include_router(health_router)
     app.include_router(items_router)
     return app
 

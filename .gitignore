@@ -13,3 +13,16 @@ wheels/
 *.db
 
 .env
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+.coverage
+htmlcov/
+
+.DS_Store
+.vscode/
+2026_06_26_practice.md
+tutorialflow.md
+migration_alembic_example.md

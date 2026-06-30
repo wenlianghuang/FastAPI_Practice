@@ -79,3 +79,4 @@ async def delete_item(
 ):
     await service.delete_item(item_id)
     return None
+
